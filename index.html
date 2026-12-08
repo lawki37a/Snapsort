@@ -139,10 +139,10 @@
         <div class="space-y-1.5">
           <label class="text-xs text-slate-300 font-medium">Gemini Model</label>
           <select id="modelSelect" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">
-            <option value="auto">Auto-detect (Recommended)</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-            <option value="gemini-1.5-flash">gemini-1.5-flash</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Recommended)</option>
+            <option value="auto">Auto-detect newest Flash</option>
+            <option value="gemini-3.5-flash">gemini-3.5-flash</option>
+            <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
           </select>
         </div>
         <div class="space-y-1.5">
@@ -206,7 +206,8 @@
 
     let folders = JSON.parse(localStorage.getItem('snapsort_folders') || 'null') || DEFAULT_FOLDERS;
     let apiKey = localStorage.getItem('snapsort_api_key') || '';
-    let selectedModel = localStorage.getItem('snapsort_model') || 'auto';
+    let savedModel = localStorage.getItem('snapsort_model');
+    let selectedModel = (!savedModel || savedModel === 'auto' || savedModel === 'gemini-2.5-flash') ? 'gemini-3.5-flash-lite' : savedModel;
     let resolvedModel = null;
     let confidenceThreshold = Number(localStorage.getItem('snapsort_thresh') || '75');
     let items = [];
@@ -312,7 +313,7 @@
       const models = (data.models || [])
         .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
         .map(m => m.name.replace(/^models\//, ''));
-      const preferred = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      const preferred = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash-lite'];
       for (const p of preferred) {
         if (models.includes(p)) { resolvedModel = p; return p; }
       }
