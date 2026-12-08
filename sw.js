@@ -1,4 +1,4 @@
-const CACHE_NAME = 'snapsort-v1';
+const CACHE_NAME = 'snapsort-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -28,15 +28,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin) return;
 
+  // Network-first so GitHub Pages updates load immediately
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request).then((resp) => {
-        if (resp && resp.status === 200) {
-          const clone = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return resp;
-      }).catch(() => caches.match('./index.html'));
-    })
+    fetch(event.request).then((resp) => {
+      if (resp && resp.status === 200) {
+        const clone = resp.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+      }
+      return resp;
+    }).catch(() => caches.match(event.request).then((c) => c || caches.match('./index.html')))
   );
 });

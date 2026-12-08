@@ -35,6 +35,15 @@
     </div>
   </header>
 
+  <!-- Error Banner (Persistent until dismissed) -->
+  <div id="errorBanner" class="hidden mx-4 mt-3 bg-rose-950/90 border border-rose-700 rounded-xl p-3 text-xs text-rose-100 space-y-1">
+    <div class="flex items-center justify-between">
+      <span class="font-bold">API Error</span>
+      <button id="dismissError" class="text-rose-300 hover:text-white font-bold px-1">&times;</button>
+    </div>
+    <p id="errorBannerText" class="break-words font-mono text-[11px] text-rose-200"></p>
+  </div>
+
   <!-- Privacy Notice -->
   <div id="privacyBanner" class="mx-4 mt-3 bg-slate-900 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 flex items-start justify-between gap-3">
     <p>Images are compressed locally and sent to Gemini Vision for categorization. Your library stays private on this device in IndexedDB.</p>
@@ -125,13 +134,24 @@
         <div class="space-y-1.5">
           <label class="text-xs text-slate-300 font-medium">Gemini API Key</label>
           <input id="apiKeyInput" type="password" placeholder="AIza..." class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
-          <p class="text-[11px] text-slate-400">Stored only in this browser. Without a key, SnapSort uses offline demo classification.</p>
+          <p class="text-[11px] text-slate-400">Stored only in this browser. Leave blank for offline demo mode.</p>
+        </div>
+        <div class="space-y-1.5">
+          <label class="text-xs text-slate-300 font-medium">Gemini Model</label>
+          <select id="modelSelect" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">
+            <option value="auto">Auto-detect (Recommended)</option>
+            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            <option value="gemini-1.5-flash">gemini-1.5-flash</option>
+          </select>
         </div>
         <div class="space-y-1.5">
           <label class="text-xs text-slate-300 font-medium">Needs Review Confidence Threshold: <span id="threshVal">75</span>%</label>
           <input id="threshInput" type="range" min="40" max="95" value="75" class="w-full accent-indigo-500" />
         </div>
-        <div class="flex justify-end gap-2 pt-2">
+        <div id="testResultBox" class="hidden rounded-xl p-3 text-xs font-mono break-words"></div>
+        <div class="flex justify-between gap-2 pt-2">
+          <button id="testApiBtn" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3.5 py-2 rounded-xl text-xs font-semibold">Test API Key</button>
           <button id="saveSettingsBtn" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded-xl text-xs font-semibold">Save Settings</button>
         </div>
       </div>
@@ -186,6 +206,8 @@
 
     let folders = JSON.parse(localStorage.getItem('snapsort_folders') || 'null') || DEFAULT_FOLDERS;
     let apiKey = localStorage.getItem('snapsort_api_key') || '';
+    let selectedModel = localStorage.getItem('snapsort_model') || 'auto';
+    let resolvedModel = null;
     let confidenceThreshold = Number(localStorage.getItem('snapsort_thresh') || '75');
     let items = [];
     let activeFilter = 'ALL';
@@ -239,7 +261,12 @@
       t.textContent = msg;
       t.classList.remove('hidden');
       clearTimeout(t._timer);
-      t._timer = setTimeout(() => t.classList.add('hidden'), 2800);
+      t._timer = setTimeout(() => t.classList.add('hidden'), 3200);
+    }
+
+    function showErrorBanner(msg) {
+      document.getElementById('errorBannerText').textContent = msg;
+      document.getElementById('errorBanner').classList.remove('hidden');
     }
 
     async function sha256Blob(blob) {
@@ -271,10 +298,33 @@
       });
     }
 
+    // --- Auto-detect best available Flash model for this API key ---
+    async function resolveWorkingModel(key) {
+      if (selectedModel !== 'auto') return selectedModel;
+      if (resolvedModel) return resolvedModel;
+      const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`;
+      const resp = await fetch(listUrl);
+      const data = await resp.json();
+      if (!resp.ok) {
+        const detail = data?.error?.message || `HTTP ${resp.status}`;
+        throw new Error(`API Key check failed (${resp.status}): ${detail}`);
+      }
+      const models = (data.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map(m => m.name.replace(/^models\//, ''));
+      const preferred = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      for (const p of preferred) {
+        if (models.includes(p)) { resolvedModel = p; return p; }
+      }
+      const anyFlash = models.find(m => m.includes('flash'));
+      if (anyFlash) { resolvedModel = anyFlash; return anyFlash; }
+      if (models.length) { resolvedModel = models[0]; return models[0]; }
+      throw new Error('No generateContent models available for this API key.');
+    }
+
     // --- Gemini Vision Classification ---
     async function classifyImage(dataUrl, filename) {
       if (!apiKey) {
-        // Offline fallback for testing without API key
         const lower = filename.toLowerCase();
         let folder = 'other', conf = 65;
         if (lower.includes('receipt') || lower.includes('bank')) { folder = 'receipts'; conf = 92; }
@@ -291,6 +341,7 @@
         };
       }
 
+      const model = await resolveWorkingModel(apiKey);
       const base64 = dataUrl.split(',')[1];
       const folderPrompt = folders.map(f => `- "${f.id}": ${f.name} (${f.hint})`).join('\n');
       const prompt = `Analyze this phone screenshot and return ONLY valid JSON with keys:
@@ -298,8 +349,8 @@
 Folders:
 ${folderPrompt}`;
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const resp = await fetch(url, {
             method: 'POST',
@@ -309,10 +360,14 @@ ${folderPrompt}`;
               generationConfig: { responseMimeType: 'application/json' }
             })
           });
-          if (!resp.ok) throw new Error('HTTP ' + resp.status);
-          const data = await resp.json();
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            const detail = data?.error?.message || `HTTP ${resp.status}`;
+            throw new Error(`Model ${model} error (${resp.status}): ${detail}`);
+          }
           const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-          const parsed = JSON.parse(raw);
+          const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+          const parsed = JSON.parse(cleaned);
           const validId = folders.some(f => f.id === parsed.folderId) ? parsed.folderId : 'other';
           return {
             folderId: validId,
@@ -323,8 +378,8 @@ ${folderPrompt}`;
             confidence: Number(parsed.confidence ?? 80)
           };
         } catch (err) {
-          if (attempt === 2) throw err;
-          await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
+          if (attempt === 1) throw err;
+          await new Promise(r => setTimeout(r, 1200));
         }
       }
     }
@@ -333,6 +388,8 @@ ${folderPrompt}`;
     async function processFiles(fileList) {
       const files = Array.from(fileList);
       if (!files.length) return;
+      document.getElementById('errorBanner').classList.add('hidden');
+
       const existingHashes = new Set(items.map(i => i.hash));
       const queue = [];
       let skipped = 0;
@@ -353,6 +410,9 @@ ${folderPrompt}`;
       const bar = document.getElementById('queueBar');
       const status = document.getElementById('queueStatus');
       card.classList.remove('hidden');
+
+      let succeeded = 0;
+      let failed = 0;
 
       for (let i = 0; i < queue.length; i++) {
         while (queuePaused && !queueCancelled) await new Promise(r => setTimeout(r, 200));
@@ -376,15 +436,23 @@ ${folderPrompt}`;
           };
           await dbPut(item);
           items.unshift(item);
+          succeeded++;
           renderAll();
         } catch (err) {
-          showToast(`Failed: ${file.name}`);
+          failed++;
+          showErrorBanner(`${file.name}: ${err.message || err}`);
         }
       }
 
       bar.style.width = '100%';
-      setTimeout(() => card.classList.add('hidden'), 800);
-      showToast('Batch sorting complete!');
+      setTimeout(() => card.classList.add('hidden'), 600);
+      if (failed > 0 && succeeded === 0) {
+        showToast(`Failed (${failed}). See red error box above.`);
+      } else if (failed > 0) {
+        showToast(`Sorted ${succeeded}, failed ${failed}.`);
+      } else {
+        showToast(`Sorted ${succeeded} screenshot(s)!`);
+      }
     }
 
     // --- Rendering ---
@@ -399,7 +467,6 @@ ${folderPrompt}`;
       badge.textContent = reviewCount;
       badge.classList.toggle('hidden', reviewCount === 0);
 
-      // Filter pills
       const pills = document.getElementById('filterPills');
       const pillData = [
         { id: 'ALL', label: `All (${items.length})` },
@@ -412,10 +479,8 @@ ${folderPrompt}`;
         }">${p.label}</button>
       `).join('');
 
-      // Bulk move select
       document.getElementById('bulkMoveSelect').innerHTML = folders.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
 
-      // Filtered items
       const q = document.getElementById('searchInput').value.trim().toLowerCase();
       const filtered = items.filter(i => {
         if (activeFilter === 'REVIEW' && i.reviewed) return false;
@@ -444,7 +509,6 @@ ${folderPrompt}`;
         </div>
       `).join('');
 
-      // Folders list
       document.getElementById('foldersList').innerHTML = folders.map(f => `
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
           <div>
@@ -485,6 +549,9 @@ ${folderPrompt}`;
     document.getElementById('searchInput').addEventListener('input', renderAll);
     document.getElementById('dismissPrivacy').addEventListener('click', () => {
       document.getElementById('privacyBanner').classList.add('hidden');
+    });
+    document.getElementById('dismissError').addEventListener('click', () => {
+      document.getElementById('errorBanner').classList.add('hidden');
     });
     document.getElementById('pauseQueueBtn').addEventListener('click', (e) => {
       queuePaused = !queuePaused;
@@ -532,11 +599,13 @@ ${folderPrompt}`;
       showToast('Folder added');
     });
 
-    // Settings Modal
+    // Settings Modal + Test API Key
     document.getElementById('openSettingsBtn').addEventListener('click', () => {
       document.getElementById('apiKeyInput').value = apiKey;
+      document.getElementById('modelSelect').value = selectedModel;
       document.getElementById('threshInput').value = confidenceThreshold;
       document.getElementById('threshVal').textContent = confidenceThreshold;
+      document.getElementById('testResultBox').classList.add('hidden');
       document.getElementById('settingsModal').classList.remove('hidden');
     });
     document.getElementById('closeSettingsBtn').addEventListener('click', () => {
@@ -545,10 +614,48 @@ ${folderPrompt}`;
     document.getElementById('threshInput').addEventListener('input', (e) => {
       document.getElementById('threshVal').textContent = e.target.value;
     });
+
+    document.getElementById('testApiBtn').addEventListener('click', async () => {
+      const key = document.getElementById('apiKeyInput').value.trim();
+      const box = document.getElementById('testResultBox');
+      box.classList.remove('hidden', 'bg-emerald-950', 'text-emerald-200', 'border-emerald-700', 'bg-rose-950', 'text-rose-200', 'border-rose-700');
+      box.classList.add('bg-slate-800', 'text-slate-200', 'border', 'border-slate-700');
+      if (!key) {
+        box.textContent = 'Enter a Gemini API key first.';
+        return;
+      }
+      box.textContent = 'Testing key with Gemini API...';
+      try {
+        resolvedModel = null;
+        selectedModel = document.getElementById('modelSelect').value;
+        const model = await resolveWorkingModel(key);
+        const testUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+        const resp = await fetch(testUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK' }] }] })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${data?.error?.message || 'Request rejected'}`);
+        box.classList.replace('bg-slate-800', 'bg-emerald-950');
+        box.classList.replace('text-slate-200', 'text-emerald-200');
+        box.classList.replace('border-slate-700', 'border-emerald-700');
+        box.textContent = `SUCCESS! Connected using model: ${model}`;
+      } catch (err) {
+        box.classList.replace('bg-slate-800', 'bg-rose-950');
+        box.classList.replace('text-slate-200', 'text-rose-200');
+        box.classList.replace('border-slate-700', 'border-rose-700');
+        box.textContent = `ERROR: ${err.message || err}`;
+      }
+    });
+
     document.getElementById('saveSettingsBtn').addEventListener('click', () => {
       apiKey = document.getElementById('apiKeyInput').value.trim();
+      selectedModel = document.getElementById('modelSelect').value;
+      resolvedModel = null;
       confidenceThreshold = Number(document.getElementById('threshInput').value);
       localStorage.setItem('snapsort_api_key', apiKey);
+      localStorage.setItem('snapsort_model', selectedModel);
       localStorage.setItem('snapsort_thresh', String(confidenceThreshold));
       document.getElementById('settingsModal').classList.add('hidden');
       showToast('Settings saved');
