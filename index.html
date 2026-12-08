@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#4f46e5" />
+  <title>SnapSort — AI Screenshot Organizer</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    body { -webkit-tap-highlight-color: transparent; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen pb-24">
+  <!-- Header -->
+  <header class="sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-2.5">
+      <img src="./icon-192.png" alt="SnapSort" class="w-8 h-8 rounded-lg" />
+      <div>
+        <h1 class="font-bold text-base leading-tight">SnapSort</h1>
+        <p class="text-[11px] text-slate-400" id="headerStats">0 screenshots</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="exportZipBtn" class="text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg font-medium">
+        Export ZIP
+      </button>
+      <button id="openSettingsBtn" class="text-xs bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 rounded-lg font-medium">
+        API Key
+      </button>
+    </div>
+  </header>
+
+  <!-- Privacy Notice -->
+  <div id="privacyBanner" class="mx-4 mt-3 bg-slate-900 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 flex items-start justify-between gap-3">
+    <p>Images are compressed locally and sent to Gemini Vision for categorization. Your library stays private on this device in IndexedDB.</p>
+    <button id="dismissPrivacy" class="text-slate-400 hover:text-white font-bold px-1">&times;</button>
+  </div>
+
+  <!-- Main Content -->
+  <main class="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+    <!-- Upload & Queue View -->
+    <section id="view-upload" class="space-y-4">
+      <label class="block border-2 border-dashed border-indigo-500/50 bg-indigo-950/20 hover:bg-indigo-950/30 rounded-2xl p-6 text-center cursor-pointer transition">
+        <input id="fileInput" type="file" accept="image/*" multiple class="hidden" />
+        <div class="text-3xl mb-2">&#128248;</div>
+        <div class="font-semibold text-sm">Tap to select screenshots</div>
+        <div class="text-xs text-slate-400 mt-1">Auto-skips duplicates (SHA-256) &bull; Batch supported</div>
+      </label>
+
+      <div class="flex gap-2">
+        <button id="demoBtn" class="flex-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 py-2.5 rounded-xl text-xs font-medium">
+          Load 3 Demo Screenshots
+        </button>
+        <button id="installBtn" class="hidden flex-1 bg-emerald-600 hover:bg-emerald-500 py-2.5 rounded-xl text-xs font-medium">
+          Install App
+        </button>
+      </div>
+
+      <!-- Active Queue -->
+      <div id="queueCard" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-semibold" id="queueTitle">Processing queue...</div>
+          <div class="flex gap-2">
+            <button id="pauseQueueBtn" class="text-xs bg-slate-800 px-2.5 py-1 rounded-lg">Pause</button>
+            <button id="cancelQueueBtn" class="text-xs bg-rose-900/60 text-rose-200 px-2.5 py-1 rounded-lg">Cancel</button>
+          </div>
+        </div>
+        <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+          <div id="queueBar" class="bg-indigo-500 h-full transition-all" style="width: 0%"></div>
+        </div>
+        <div class="text-xs text-slate-400" id="queueStatus">Waiting...</div>
+      </div>
+
+      <!-- Search & Filter Pills -->
+      <div class="space-y-2.5">
+        <div class="flex gap-2">
+          <input id="searchInput" type="search" placeholder="Search titles, tags, OCR text..." class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-indigo-500" />
+          <button id="toggleSelectBtn" class="bg-slate-900 border border-slate-800 px-3 py-2 rounded-xl text-xs font-medium">Select</button>
+        </div>
+        <div id="filterPills" class="flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+      </div>
+
+      <!-- Bulk Action Bar -->
+      <div id="bulkBar" class="hidden bg-indigo-950/90 border border-indigo-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-medium" id="bulkCount">0 selected</span>
+        <div class="flex items-center gap-2">
+          <select id="bulkMoveSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs"></select>
+          <button id="bulkMoveBtn" class="bg-indigo-600 px-2.5 py-1 rounded-lg text-xs font-medium">Move</button>
+          <button id="bulkDeleteBtn" class="bg-rose-600 px-2.5 py-1 rounded-lg text-xs font-medium">Delete</button>
+        </div>
+      </div>
+
+      <!-- Gallery Grid -->
+      <div id="galleryGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+      <div id="emptyState" class="hidden text-center py-12 text-slate-500 text-sm">
+        No screenshots found. Upload some above or try Demo mode!
+      </div>
+    </section>
+
+    <!-- Folders View -->
+    <section id="view-folders" class="hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <h2 class="font-semibold text-sm">Add Custom Folder</h2>
+        <div class="flex gap-2">
+          <input id="newFolderName" type="text" placeholder="Folder name (e.g. Recipes)" class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs" />
+          <button id="addFolderBtn" class="bg-indigo-600 px-4 py-2 rounded-xl text-xs font-medium">Add</button>
+        </div>
+        <input id="newFolderHint" type="text" placeholder="AI matching hint (e.g. ingredients, cooking steps, food)" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs" />
+      </div>
+      <div id="foldersList" class="space-y-2.5"></div>
+    </section>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="font-bold text-base">Settings</h2>
+          <button id="closeSettingsBtn" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <div class="space-y-1.5">
+          <label class="text-xs text-slate-300 font-medium">Gemini API Key</label>
+          <input id="apiKeyInput" type="password" placeholder="AIza..." class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
+          <p class="text-[11px] text-slate-400">Stored only in this browser. Without a key, SnapSort uses offline demo classification.</p>
+        </div>
+        <div class="space-y-1.5">
+          <label class="text-xs text-slate-300 font-medium">Needs Review Confidence Threshold: <span id="threshVal">75</span>%</label>
+          <input id="threshInput" type="range" min="40" max="95" value="75" class="w-full accent-indigo-500" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button id="saveSettingsBtn" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded-xl text-xs font-semibold">Save Settings</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-800 border border-slate-700 text-white text-xs px-4 py-2 rounded-full shadow-lg"></div>
+
+  <!-- Bottom Navigation -->
+  <nav class="fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 flex justify-around py-2.5 text-xs">
+    <button data-tab="upload" class="nav-btn text-indigo-400 font-semibold flex flex-col items-center gap-0.5">
+      <span>&#128444;</span><span>Gallery</span>
+    </button>
+    <button data-tab="review" class="nav-btn text-slate-400 flex flex-col items-center gap-0.5 relative">
+      <span>&#9888;&#65039;</span><span>Review <span id="reviewBadge" class="hidden ml-0.5 bg-amber-500 text-slate-950 font-bold px-1.5 rounded-full text-[10px]">0</span></span>
+    </button>
+    <button data-tab="folders" class="nav-btn text-slate-400 flex flex-col items-center gap-0.5">
+      <span>&#128193;</span><span>Folders</span>
+    </button>
+  </nav>
+
+  <script>
+    // --- Service Worker & PWA Install ---
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+    }
+    let deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById('installBtn').classList.remove('hidden');
+    });
+    document.getElementById('installBtn').addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      deferredPrompt = null;
+      document.getElementById('installBtn').classList.add('hidden');
+    });
+
+    // --- State & Defaults ---
+    const DEFAULT_FOLDERS = [
+      { id: 'receipts', name: 'Receipts & Finance', hint: 'invoices, bank transfers, order confirmations, prices' },
+      { id: 'chats', name: 'Chats & Messages', hint: 'WhatsApp, SMS, Discord, Slack, social DMs' },
+      { id: 'memes', name: 'Memes & Humor', hint: 'jokes, funny images, tweets, comics' },
+      { id: 'shopping', name: 'Shopping & Products', hint: 'product pages, wishlists, clothing, Amazon' },
+      { id: 'notes', name: 'Articles & Notes', hint: 'long text, quotes, checklists, tutorials' },
+      { id: 'travel', name: 'Travel & Maps', hint: 'boarding passes, Google Maps, hotels, tickets' },
+      { id: 'tech', name: 'Tech & Code', hint: 'code snippets, terminal, error messages, UI' },
+      { id: 'other', name: 'Other', hint: 'anything that does not fit other folders' }
+    ];
+
+    let folders = JSON.parse(localStorage.getItem('snapsort_folders') || 'null') || DEFAULT_FOLDERS;
+    let apiKey = localStorage.getItem('snapsort_api_key') || '';
+    let confidenceThreshold = Number(localStorage.getItem('snapsort_thresh') || '75');
+    let items = [];
+    let activeFilter = 'ALL';
+    let selectMode = false;
+    let selectedIds = new Set();
+    let queuePaused = false;
+    let queueCancelled = false;
+
+    // --- IndexedDB ---
+    const DB_NAME = 'SnapSortDB';
+    const STORE = 'screenshots';
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function dbGetAll() {
+      const db = await openDB();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).getAll();
+        req.onsuccess = () => res(req.result.sort((a, b) => b.createdAt - a.createdAt));
+        req.onerror = () => rej(req.error);
+      });
+    }
+    async function dbPut(item) {
+      const db = await openDB();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put(item);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    }
+    async function dbDelete(id) {
+      const db = await openDB();
+      return new Promise((res, rej) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).delete(id);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    }
+
+    // --- Utilities ---
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.add('hidden'), 2800);
+    }
+
+    async function sha256Blob(blob) {
+      const buf = await blob.arrayBuffer();
+      const hash = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function compressImage(file, maxDim = 1024) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.onerror = reject;
+        img.src = url;
+      });
+    }
+
+    // --- Gemini Vision Classification ---
+    async function classifyImage(dataUrl, filename) {
+      if (!apiKey) {
+        // Offline fallback for testing without API key
+        const lower = filename.toLowerCase();
+        let folder = 'other', conf = 65;
+        if (lower.includes('receipt') || lower.includes('bank')) { folder = 'receipts'; conf = 92; }
+        else if (lower.includes('chat') || lower.includes('msg')) { folder = 'chats'; conf = 88; }
+        else if (lower.includes('meme')) { folder = 'memes'; conf = 85; }
+        else if (lower.includes('map') || lower.includes('flight')) { folder = 'travel'; conf = 90; }
+        return {
+          folderId: folder,
+          title: filename.replace(/\.[^.]+$/, ''),
+          summary: 'Sorted in offline demo mode (add Gemini API key in Settings for AI vision).',
+          tags: ['demo'],
+          extractedText: '',
+          confidence: conf
+        };
+      }
+
+      const base64 = dataUrl.split(',')[1];
+      const folderPrompt = folders.map(f => `- "${f.id}": ${f.name} (${f.hint})`).join('\n');
+      const prompt = `Analyze this phone screenshot and return ONLY valid JSON with keys:
+"folderId" (one of the folder IDs below), "title" (short 3-6 word title), "summary" (1 sentence), "tags" (array of 2-4 lowercase words), "extractedText" (key visible text), "confidence" (integer 0-100).
+Folders:
+${folderPrompt}`;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: base64 } }] }],
+              generationConfig: { responseMimeType: 'application/json' }
+            })
+          });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+          const parsed = JSON.parse(raw);
+          const validId = folders.some(f => f.id === parsed.folderId) ? parsed.folderId : 'other';
+          return {
+            folderId: validId,
+            title: parsed.title || filename,
+            summary: parsed.summary || '',
+            tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+            extractedText: parsed.extractedText || '',
+            confidence: Number(parsed.confidence ?? 80)
+          };
+        } catch (err) {
+          if (attempt === 2) throw err;
+          await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
+        }
+      }
+    }
+
+    // --- Batch Queue ---
+    async function processFiles(fileList) {
+      const files = Array.from(fileList);
+      if (!files.length) return;
+      const existingHashes = new Set(items.map(i => i.hash));
+      const queue = [];
+      let skipped = 0;
+
+      for (const file of files) {
+        const hash = await sha256Blob(file);
+        if (existingHashes.has(hash)) { skipped++; continue; }
+        existingHashes.add(hash);
+        queue.push({ file, hash });
+      }
+
+      if (skipped > 0) showToast(`Skipped ${skipped} duplicate screenshot(s)`);
+      if (!queue.length) return;
+
+      queuePaused = false;
+      queueCancelled = false;
+      const card = document.getElementById('queueCard');
+      const bar = document.getElementById('queueBar');
+      const status = document.getElementById('queueStatus');
+      card.classList.remove('hidden');
+
+      for (let i = 0; i < queue.length; i++) {
+        while (queuePaused && !queueCancelled) await new Promise(r => setTimeout(r, 200));
+        if (queueCancelled) break;
+
+        const { file, hash } = queue[i];
+        status.textContent = `Sorting ${i + 1} of ${queue.length}: ${file.name}`;
+        bar.style.width = `${Math.round((i / queue.length) * 100)}%`;
+
+        try {
+          const dataUrl = await compressImage(file);
+          const result = await classifyImage(dataUrl, file.name);
+          const item = {
+            id: crypto.randomUUID(),
+            hash,
+            filename: file.name,
+            dataUrl,
+            createdAt: Date.now(),
+            reviewed: result.confidence >= confidenceThreshold,
+            ...result
+          };
+          await dbPut(item);
+          items.unshift(item);
+          renderAll();
+        } catch (err) {
+          showToast(`Failed: ${file.name}`);
+        }
+      }
+
+      bar.style.width = '100%';
+      setTimeout(() => card.classList.add('hidden'), 800);
+      showToast('Batch sorting complete!');
+    }
+
+    // --- Rendering ---
+    function getFolderName(id) {
+      return (folders.find(f => f.id === id) || { name: 'Other' }).name;
+    }
+
+    function renderAll() {
+      const reviewCount = items.filter(i => !i.reviewed).length;
+      document.getElementById('headerStats').textContent = `${items.length} screenshots`;
+      const badge = document.getElementById('reviewBadge');
+      badge.textContent = reviewCount;
+      badge.classList.toggle('hidden', reviewCount === 0);
+
+      // Filter pills
+      const pills = document.getElementById('filterPills');
+      const pillData = [
+        { id: 'ALL', label: `All (${items.length})` },
+        { id: 'REVIEW', label: `Needs Review (${reviewCount})` },
+        ...folders.map(f => ({ id: f.id, label: `${f.name} (${items.filter(i => i.folderId === f.id).length})` }))
+      ];
+      pills.innerHTML = pillData.map(p => `
+        <button onclick="setFilter('${p.id}')" class="whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium border ${
+          activeFilter === p.id ? 'bg-indigo-600 border-indigo-500 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'
+        }">${p.label}</button>
+      `).join('');
+
+      // Bulk move select
+      document.getElementById('bulkMoveSelect').innerHTML = folders.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
+
+      // Filtered items
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const filtered = items.filter(i => {
+        if (activeFilter === 'REVIEW' && i.reviewed) return false;
+        if (activeFilter !== 'ALL' && activeFilter !== 'REVIEW' && i.folderId !== activeFilter) return false;
+        if (!q) return true;
+        const hay = `${i.title} ${i.summary} ${(i.tags || []).join(' ')} ${i.extractedText || ''} ${getFolderName(i.folderId)}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      const grid = document.getElementById('galleryGrid');
+      document.getElementById('emptyState').classList.toggle('hidden', filtered.length > 0);
+      grid.innerHTML = filtered.map(i => `
+        <div onclick="handleCardClick('${i.id}')" class="bg-slate-900 border ${selectedIds.has(i.id) ? 'border-indigo-500 ring-2 ring-indigo-500/40' : 'border-slate-800'} rounded-2xl overflow-hidden flex flex-col cursor-pointer">
+          <div class="relative aspect-[4/5] bg-slate-950">
+            <img src="${i.dataUrl}" class="w-full h-full object-cover" loading="lazy" />
+            <span class="absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-950/80 text-indigo-300 border border-slate-700">${getFolderName(i.folderId)}</span>
+            ${!i.reviewed ? `<span class="absolute top-2 right-2 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950">${i.confidence}%</span>` : ''}
+          </div>
+          <div class="p-2.5 space-y-1 flex-1 flex flex-col justify-between">
+            <div>
+              <div class="font-semibold text-xs line-clamp-1">${i.title}</div>
+              <div class="text-[11px] text-slate-400 line-clamp-2 mt-0.5">${i.summary}</div>
+            </div>
+            ${!i.reviewed && !selectMode ? `<button onclick="event.stopPropagation(); approveItem('${i.id}')" class="mt-2 w-full bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-700/50 py-1 rounded-lg text-[11px] font-medium">Approve</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+
+      // Folders list
+      document.getElementById('foldersList').innerHTML = folders.map(f => `
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
+          <div>
+            <div class="font-semibold text-sm">${f.name} <span class="text-xs text-slate-400">(${items.filter(i => i.folderId === f.id).length})</span></div>
+            <div class="text-xs text-slate-400">${f.hint}</div>
+          </div>
+          ${f.id !== 'other' ? `<button onclick="deleteFolder('${f.id}')" class="text-xs text-rose-400 px-2 py-1">Delete</button>` : ''}
+        </div>
+      `).join('');
+    }
+
+    window.setFilter = (id) => { activeFilter = id; renderAll(); };
+    window.approveItem = async (id) => {
+      const item = items.find(i => i.id === id);
+      if (!item) return;
+      item.reviewed = true;
+      await dbPut(item);
+      renderAll();
+      showToast('Marked as reviewed');
+    };
+    window.handleCardClick = (id) => {
+      if (!selectMode) return;
+      if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
+      document.getElementById('bulkCount').textContent = `${selectedIds.size} selected`;
+      renderAll();
+    };
+    window.deleteFolder = (id) => {
+      folders = folders.filter(f => f.id !== id);
+      localStorage.setItem('snapsort_folders', JSON.stringify(folders));
+      renderAll();
+    };
+
+    // --- Event Listeners ---
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      processFiles(e.target.files);
+      e.target.value = '';
+    });
+    document.getElementById('searchInput').addEventListener('input', renderAll);
+    document.getElementById('dismissPrivacy').addEventListener('click', () => {
+      document.getElementById('privacyBanner').classList.add('hidden');
+    });
+    document.getElementById('pauseQueueBtn').addEventListener('click', (e) => {
+      queuePaused = !queuePaused;
+      e.target.textContent = queuePaused ? 'Resume' : 'Pause';
+    });
+    document.getElementById('cancelQueueBtn').addEventListener('click', () => { queueCancelled = true; });
+
+    document.getElementById('toggleSelectBtn').addEventListener('click', (e) => {
+      selectMode = !selectMode;
+      selectedIds.clear();
+      e.target.textContent = selectMode ? 'Done' : 'Select';
+      document.getElementById('bulkBar').classList.toggle('hidden', !selectMode);
+      document.getElementById('bulkCount').textContent = '0 selected';
+      renderAll();
+    });
+
+    document.getElementById('bulkMoveBtn').addEventListener('click', async () => {
+      const target = document.getElementById('bulkMoveSelect').value;
+      for (const id of selectedIds) {
+        const item = items.find(i => i.id === id);
+        if (item) { item.folderId = target; item.reviewed = true; await dbPut(item); }
+      }
+      selectedIds.clear();
+      renderAll();
+      showToast('Moved selected screenshots');
+    });
+
+    document.getElementById('bulkDeleteBtn').addEventListener('click', async () => {
+      for (const id of selectedIds) await dbDelete(id);
+      items = items.filter(i => !selectedIds.has(i.id));
+      selectedIds.clear();
+      renderAll();
+      showToast('Deleted selected screenshots');
+    });
+
+    document.getElementById('addFolderBtn').addEventListener('click', () => {
+      const name = document.getElementById('newFolderName').value.trim();
+      const hint = document.getElementById('newFolderHint').value.trim();
+      if (!name) return;
+      folders.push({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, hint: hint || name });
+      localStorage.setItem('snapsort_folders', JSON.stringify(folders));
+      document.getElementById('newFolderName').value = '';
+      document.getElementById('newFolderHint').value = '';
+      renderAll();
+      showToast('Folder added');
+    });
+
+    // Settings Modal
+    document.getElementById('openSettingsBtn').addEventListener('click', () => {
+      document.getElementById('apiKeyInput').value = apiKey;
+      document.getElementById('threshInput').value = confidenceThreshold;
+      document.getElementById('threshVal').textContent = confidenceThreshold;
+      document.getElementById('settingsModal').classList.remove('hidden');
+    });
+    document.getElementById('closeSettingsBtn').addEventListener('click', () => {
+      document.getElementById('settingsModal').classList.add('hidden');
+    });
+    document.getElementById('threshInput').addEventListener('input', (e) => {
+      document.getElementById('threshVal').textContent = e.target.value;
+    });
+    document.getElementById('saveSettingsBtn').addEventListener('click', () => {
+      apiKey = document.getElementById('apiKeyInput').value.trim();
+      confidenceThreshold = Number(document.getElementById('threshInput').value);
+      localStorage.setItem('snapsort_api_key', apiKey);
+      localStorage.setItem('snapsort_thresh', String(confidenceThreshold));
+      document.getElementById('settingsModal').classList.add('hidden');
+      showToast('Settings saved');
+    });
+
+    // Bottom Navigation
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab;
+        document.querySelectorAll('.nav-btn').forEach(b => b.classList.replace('text-indigo-400', 'text-slate-400'));
+        btn.classList.replace('text-slate-400', 'text-indigo-400');
+        if (tab === 'folders') {
+          document.getElementById('view-upload').classList.add('hidden');
+          document.getElementById('view-folders').classList.remove('hidden');
+        } else {
+          document.getElementById('view-folders').classList.add('hidden');
+          document.getElementById('view-upload').classList.remove('hidden');
+          activeFilter = tab === 'review' ? 'REVIEW' : 'ALL';
+          renderAll();
+        }
+      });
+    });
+
+    // Demo Generator
+    document.getElementById('demoBtn').addEventListener('click', async () => {
+      const demos = [
+        { name: 'coffee_receipt.png', bg: '#1e293b', title: 'CAFE RECEIPT', body: 'Latte $4.50\nCroissant $3.75\nTotal: $8.25' },
+        { name: 'group_chat.png', bg: '#064e3b', title: 'CHAT MESSAGE', body: 'Alex: Are we still on for 7pm?\nYou: Yes! See you there.' },
+        { name: 'flight_ticket.png', bg: '#312e81', title: 'BOARDING PASS', body: 'AMS -> BCN\nGate D24 | Seat 12A' }
+      ];
+      const files = [];
+      for (const d of demos) {
+        const c = document.createElement('canvas');
+        c.width = 400; c.height = 500;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = d.bg; ctx.fillRect(0, 0, 400, 500);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 28px sans-serif'; ctx.fillText(d.title, 36, 90);
+        ctx.font = '20px sans-serif';
+        d.body.split('\n').forEach((line, idx) => ctx.fillText(line, 36, 160 + idx * 36));
+        const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+        files.push(new File([blob], d.name, { type: 'image/png' }));
+      }
+      processFiles(files);
+    });
+
+    // ZIP Export
+    document.getElementById('exportZipBtn').addEventListener('click', async () => {
+      if (!items.length) return showToast('No screenshots to export');
+      const zip = new JSZip();
+      for (const i of items) {
+        const folderName = getFolderName(i.folderId).replace(/[^a-z0-9 &_-]/gi, '');
+        const base64 = i.dataUrl.split(',')[1];
+        zip.folder(folderName).file(`${i.title.replace(/[^a-z0-9_-]/gi, '_')}.jpg`, base64, { base64: true });
+      }
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'SnapSort-Organized.zip';
+      a.click();
+    });
+
+    // Init
+    dbGetAll().then(data => { items = data; renderAll(); });
+  </script>
+</body>
+</html>
