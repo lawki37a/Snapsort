@@ -1,4 +1,4 @@
-const CACHE_NAME = 'snapsort-v3';
+const CACHE_NAME = 'snapsort-v4';
 const SHARE_CACHE = 'snapsort-share'; // holds screenshots shared from other apps until the page picks them up
 const ASSETS = [
   './',
@@ -49,8 +49,27 @@ async function handleShare(request) {
   return Response.redirect(redirectTo, 303);
 }
 
+// The design library (Tailwind) and ZIP library (JSZip) load from the internet.
+// Keep a copy so the app still looks right and can export when offline.
+const CDN_HOSTS = ['cdn.tailwindcss.com', 'cdnjs.cloudflare.com'];
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+
+  if (event.request.method === 'GET' && CDN_HOSTS.includes(url.hostname)) {
+    event.respondWith(
+      fetch(event.request).then((resp) => {
+        // Script tags without crossorigin give "opaque" responses (status 0); those are fine to keep.
+        if (resp && (resp.ok || resp.type === 'opaque')) {
+          const clone = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return resp;
+      }).catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
   if (url.origin !== location.origin) return;
 
   if (event.request.method === 'POST' && url.searchParams.get('shared') === '1') {
