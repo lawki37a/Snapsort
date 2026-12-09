@@ -221,7 +221,8 @@
     let folders = JSON.parse(localStorage.getItem('snapsort_folders') || 'null') || DEFAULT_FOLDERS;
     let apiKey = localStorage.getItem('snapsort_api_key') || '';
     let savedModel = localStorage.getItem('snapsort_model');
-    let selectedModel = (!savedModel || savedModel === 'auto' || savedModel === 'gemini-2.5-flash') ? 'gemini-3.5-flash-lite' : savedModel;
+    // Only replace an empty or retired model; keep "auto" if the user chose it.
+    let selectedModel = (!savedModel || savedModel === 'gemini-2.5-flash') ? 'gemini-3.5-flash-lite' : savedModel;
     let resolvedModel = null;
     let confidenceThreshold = Number(localStorage.getItem('snapsort_thresh') || '75');
     let items = [];
@@ -319,7 +320,13 @@
           canvas.getContext('2d').drawImage(img, 0, 0, width, height);
           resolve(canvas.toDataURL('image/jpeg', 0.8));
         };
-        img.onerror = reject;
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          const isHeic = /\.(heic|heif)$/i.test(file.name) || /hei[cf]/i.test(file.type);
+          reject(new Error(isHeic
+            ? 'HEIC photos can\'t be opened in this browser. Convert to JPG first, or set your camera/screenshots to "Most Compatible".'
+            : 'This image could not be opened (unsupported or damaged file).'));
+        };
         img.src = url;
       });
     }
@@ -435,6 +442,7 @@ ${folderPrompt}`;
 
       queuePaused = false;
       queueCancelled = false;
+      document.getElementById('pauseQueueBtn').textContent = 'Pause';
       const card = document.getElementById('queueCard');
       const bar = document.getElementById('queueBar');
       const status = document.getElementById('queueStatus');
@@ -581,15 +589,42 @@ ${folderPrompt}`;
       document.getElementById('bulkCount').textContent = `${selectedIds.size} selected`;
       renderAll();
     };
-    window.deleteFolder = (id) => {
+    window.deleteFolder = async (id) => {
+      const folder = folders.find(f => f.id === id);
+      if (!folder || id === 'other') return;
+      const inside = items.filter(i => i.folderId === id);
+      const msg = inside.length
+        ? `Delete the folder "${folder.name}"? Its ${inside.length} screenshot(s) will move to "Other" and show up in Needs Review.`
+        : `Delete the folder "${folder.name}"?`;
+      if (!confirm(msg)) return;
       folders = folders.filter(f => f.id !== id);
       localStorage.setItem('snapsort_folders', JSON.stringify(folders));
+      // Move its screenshots to "Other" instead of leaving them in limbo.
+      for (const item of inside) {
+        item.folderId = 'other';
+        item.reviewed = false;
+        await dbPut(item);
+      }
+      if (activeFilter === id) activeFilter = 'ALL';
       renderAll();
+      showToast(inside.length ? `Folder deleted, ${inside.length} moved to Other` : 'Folder deleted');
     };
+
+    // Repair screenshots whose folder no longer exists (left over from older versions).
+    async function fixOrphans() {
+      const known = new Set(folders.map(f => f.id));
+      for (const item of items) {
+        if (!known.has(item.folderId)) {
+          item.folderId = 'other';
+          item.reviewed = false;
+          await dbPut(item);
+        }
+      }
+    }
 
     // --- Event Listeners ---
     function handleFileSelection(e) {
-      const imagesOnly = Array.from(e.target.files).filter(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic)$/i.test(f.name));
+      const imagesOnly = Array.from(e.target.files).filter(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)$/i.test(f.name));
       if (!imagesOnly.length) {
         showToast('No image files found in selection');
       } else {
@@ -600,7 +635,12 @@ ${folderPrompt}`;
     document.getElementById('fileInput').addEventListener('change', handleFileSelection);
     document.getElementById('fileManagerInput').addEventListener('change', handleFileSelection);
     document.getElementById('folderInput').addEventListener('change', handleFileSelection);
-    document.getElementById('searchInput').addEventListener('input', renderAll);
+    // Wait until typing pauses before searching, so big libraries stay smooth.
+    let searchTimer = null;
+    document.getElementById('searchInput').addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(renderAll, 250);
+    });
     document.getElementById('dismissPrivacy').addEventListener('click', () => {
       document.getElementById('privacyBanner').classList.add('hidden');
     });
@@ -623,29 +663,43 @@ ${folderPrompt}`;
     });
 
     document.getElementById('bulkMoveBtn').addEventListener('click', async () => {
+      if (!selectedIds.size) return showToast('Select some screenshots first');
       const target = document.getElementById('bulkMoveSelect').value;
       for (const id of selectedIds) {
         const item = items.find(i => i.id === id);
         if (item) { item.folderId = target; item.reviewed = true; await dbPut(item); }
       }
+      const count = selectedIds.size;
       selectedIds.clear();
+      document.getElementById('bulkCount').textContent = '0 selected';
       renderAll();
-      showToast('Moved selected screenshots');
+      showToast(`Moved ${count} screenshot(s)`);
     });
 
     document.getElementById('bulkDeleteBtn').addEventListener('click', async () => {
+      if (!selectedIds.size) return showToast('Select some screenshots first');
+      const count = selectedIds.size;
+      if (!confirm(`Delete ${count} screenshot(s) from SnapSort? This can't be undone.`)) return;
       for (const id of selectedIds) await dbDelete(id);
       items = items.filter(i => !selectedIds.has(i.id));
       selectedIds.clear();
+      document.getElementById('bulkCount').textContent = '0 selected';
       renderAll();
-      showToast('Deleted selected screenshots');
+      showToast(`Deleted ${count} screenshot(s)`);
     });
 
     document.getElementById('addFolderBtn').addEventListener('click', () => {
       const name = document.getElementById('newFolderName').value.trim();
       const hint = document.getElementById('newFolderHint').value.trim();
       if (!name) return;
-      folders.push({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, hint: hint || name });
+      if (folders.some(f => f.name.toLowerCase() === name.toLowerCase())) {
+        return showToast('A folder with that name already exists');
+      }
+      // Make a unique, simple ID (names like "Rezepte!" or emoji-only names still work).
+      const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'folder';
+      let id = base;
+      for (let n = 2; folders.some(f => f.id === id); n++) id = `${base}-${n}`;
+      folders.push({ id, name, hint: hint || name });
       localStorage.setItem('snapsort_folders', JSON.stringify(folders));
       document.getElementById('newFolderName').value = '';
       document.getElementById('newFolderHint').value = '';
@@ -819,7 +873,7 @@ ${folderPrompt}`;
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
     // Init
-    dbGetAll().then(data => { items = data; renderAll(); }).then(takeSharedFiles);
+    dbGetAll().then(async data => { items = data; await fixOrphans(); renderAll(); }).then(takeSharedFiles);
   </script>
 </body>
 </html>

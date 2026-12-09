@@ -4,7 +4,7 @@ A mobile-first Progressive Web App that sorts your phone screenshots into smart 
 
 ## Deploy to Cloudflare Pages (Fastest — Drag & Drop)
 1. Go to [dash.cloudflare.com](https://dash.cloudflare.com/) -> **Workers & Pages** -> **Create** -> **Pages** -> **Direct Upload**.
-2. Upload the `snapsort-deploy.zip` file directly (or the unzipped folder).
+2. Upload a folder containing `index.html`, `manifest.json`, `sw.js`, `icon-192.png` and `icon-512.png` (or a ZIP of those files).
 3. Click **Deploy site** to get your live HTTPS `*.pages.dev` URL.
 
 ## Deploy to GitHub Pages
@@ -15,3 +15,8 @@ A mobile-first Progressive Web App that sorts your phone screenshots into smart 
 
 ## Setup
 Open **Settings** inside SnapSort and paste your Gemini API key (stored locally in your browser's `localStorage` — never committed to GitHub).
+
+## Tips
+- **Share from your gallery:** once installed, pick screenshots in your gallery, tap **Share** and choose **SnapSort**. (Works from the installed app, not a browser tab.)
+- **Full-quality export:** **Export ZIP** contains your original files, sorted into folders.
+- **iPhone HEIC photos** can't be opened by most Android browsers. Convert them to JPG first.
