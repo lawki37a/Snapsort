@@ -271,6 +271,17 @@
     }
 
     // --- Utilities ---
+    // Escape text before putting it into HTML, so AI output, filenames and
+    // folder names are always shown as plain text and can never run as code.
+    function esc(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function showToast(msg) {
       const t = document.getElementById('toast');
       t.textContent = msg;
@@ -384,13 +395,16 @@ ${folderPrompt}`;
           const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
           const parsed = JSON.parse(cleaned);
           const validId = folders.some(f => f.id === parsed.folderId) ? parsed.folderId : 'other';
+          let confidence = Number(parsed.confidence);
+          if (!Number.isFinite(confidence)) confidence = 80;
+          confidence = Math.max(0, Math.min(100, Math.round(confidence)));
           return {
             folderId: validId,
-            title: parsed.title || filename,
-            summary: parsed.summary || '',
-            tags: Array.isArray(parsed.tags) ? parsed.tags : [],
-            extractedText: parsed.extractedText || '',
-            confidence: Number(parsed.confidence ?? 80)
+            title: String(parsed.title || filename).slice(0, 120),
+            summary: String(parsed.summary || '').slice(0, 500),
+            tags: Array.isArray(parsed.tags) ? parsed.tags.map(String).slice(0, 8) : [],
+            extractedText: String(parsed.extractedText || ''),
+            confidence
           };
         } catch (err) {
           if (attempt === 1) throw err;
@@ -445,6 +459,7 @@ ${folderPrompt}`;
             hash,
             filename: file.name,
             dataUrl,
+            original: file, // full-quality original, used for ZIP export
             createdAt: Date.now(),
             reviewed: result.confidence >= confidenceThreshold,
             ...result
@@ -489,12 +504,12 @@ ${folderPrompt}`;
         ...folders.map(f => ({ id: f.id, label: `${f.name} (${items.filter(i => i.folderId === f.id).length})` }))
       ];
       pills.innerHTML = pillData.map(p => `
-        <button onclick="setFilter('${p.id}')" class="whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium border ${
+        <button data-filter="${esc(p.id)}" class="whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-medium border ${
           activeFilter === p.id ? 'bg-indigo-600 border-indigo-500 text-white' : 'bg-slate-900 border-slate-800 text-slate-300'
-        }">${p.label}</button>
+        }">${esc(p.label)}</button>
       `).join('');
 
-      document.getElementById('bulkMoveSelect').innerHTML = folders.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
+      document.getElementById('bulkMoveSelect').innerHTML = folders.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
 
       const q = document.getElementById('searchInput').value.trim().toLowerCase();
       const filtered = items.filter(i => {
@@ -508,18 +523,18 @@ ${folderPrompt}`;
       const grid = document.getElementById('galleryGrid');
       document.getElementById('emptyState').classList.toggle('hidden', filtered.length > 0);
       grid.innerHTML = filtered.map(i => `
-        <div onclick="handleCardClick('${i.id}')" class="bg-slate-900 border ${selectedIds.has(i.id) ? 'border-indigo-500 ring-2 ring-indigo-500/40' : 'border-slate-800'} rounded-2xl overflow-hidden flex flex-col cursor-pointer">
+        <div data-card="${esc(i.id)}" class="bg-slate-900 border ${selectedIds.has(i.id) ? 'border-indigo-500 ring-2 ring-indigo-500/40' : 'border-slate-800'} rounded-2xl overflow-hidden flex flex-col cursor-pointer">
           <div class="relative aspect-[4/5] bg-slate-950">
-            <img src="${i.dataUrl}" class="w-full h-full object-cover" loading="lazy" />
-            <span class="absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-950/80 text-indigo-300 border border-slate-700">${getFolderName(i.folderId)}</span>
-            ${!i.reviewed ? `<span class="absolute top-2 right-2 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950">${i.confidence}%</span>` : ''}
+            <img src="${esc(i.dataUrl)}" class="w-full h-full object-cover" loading="lazy" />
+            <span class="absolute top-2 left-2 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-950/80 text-indigo-300 border border-slate-700">${esc(getFolderName(i.folderId))}</span>
+            ${!i.reviewed ? `<span class="absolute top-2 right-2 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950">${esc(i.confidence)}%</span>` : ''}
           </div>
           <div class="p-2.5 space-y-1 flex-1 flex flex-col justify-between">
             <div>
-              <div class="font-semibold text-xs line-clamp-1">${i.title}</div>
-              <div class="text-[11px] text-slate-400 line-clamp-2 mt-0.5">${i.summary}</div>
+              <div class="font-semibold text-xs line-clamp-1">${esc(i.title)}</div>
+              <div class="text-[11px] text-slate-400 line-clamp-2 mt-0.5">${esc(i.summary)}</div>
             </div>
-            ${!i.reviewed && !selectMode ? `<button onclick="event.stopPropagation(); approveItem('${i.id}')" class="mt-2 w-full bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-700/50 py-1 rounded-lg text-[11px] font-medium">Approve</button>` : ''}
+            ${!i.reviewed && !selectMode ? `<button data-approve="${esc(i.id)}" class="mt-2 w-full bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-700/50 py-1 rounded-lg text-[11px] font-medium">Approve</button>` : ''}
           </div>
         </div>
       `).join('');
@@ -527,13 +542,29 @@ ${folderPrompt}`;
       document.getElementById('foldersList').innerHTML = folders.map(f => `
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
           <div>
-            <div class="font-semibold text-sm">${f.name} <span class="text-xs text-slate-400">(${items.filter(i => i.folderId === f.id).length})</span></div>
-            <div class="text-xs text-slate-400">${f.hint}</div>
+            <div class="font-semibold text-sm">${esc(f.name)} <span class="text-xs text-slate-400">(${items.filter(i => i.folderId === f.id).length})</span></div>
+            <div class="text-xs text-slate-400">${esc(f.hint)}</div>
           </div>
-          ${f.id !== 'other' ? `<button onclick="deleteFolder('${f.id}')" class="text-xs text-rose-400 px-2 py-1">Delete</button>` : ''}
+          ${f.id !== 'other' ? `<button data-delete-folder="${esc(f.id)}" class="text-xs text-rose-400 px-2 py-1">Delete</button>` : ''}
         </div>
       `).join('');
     }
+
+    // Click handling via data-* attributes (no inline onclick code in the HTML)
+    document.getElementById('filterPills').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-filter]');
+      if (btn) setFilter(btn.dataset.filter);
+    });
+    document.getElementById('galleryGrid').addEventListener('click', (e) => {
+      const approveBtn = e.target.closest('[data-approve]');
+      if (approveBtn) { approveItem(approveBtn.dataset.approve); return; }
+      const card = e.target.closest('[data-card]');
+      if (card) handleCardClick(card.dataset.card);
+    });
+    document.getElementById('foldersList').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-delete-folder]');
+      if (btn) deleteFolder(btn.dataset.deleteFolder);
+    });
 
     window.setFilter = (id) => { activeFilter = id; renderAll(); };
     window.approveItem = async (id) => {
@@ -727,11 +758,32 @@ ${folderPrompt}`;
     // ZIP Export
     document.getElementById('exportZipBtn').addEventListener('click', async () => {
       if (!items.length) return showToast('No screenshots to export');
+      showToast('Preparing ZIP...');
       const zip = new JSZip();
+      const usedNames = new Set(); // "folder/name.ext" already in the ZIP
       for (const i of items) {
-        const folderName = getFolderName(i.folderId).replace(/[^a-z0-9 &_-]/gi, '');
-        const base64 = i.dataUrl.split(',')[1];
-        zip.folder(folderName).file(`${i.title.replace(/[^a-z0-9_-]/gi, '_')}.jpg`, base64, { base64: true });
+        const folderName = getFolderName(i.folderId).replace(/[^a-z0-9 &_-]/gi, '').trim() || 'Other';
+        const baseName = String(i.title || '').replace(/[^a-z0-9_-]/gi, '_').replace(/_+/g, '_').replace(/^_|_$/g, '') || 'screenshot';
+
+        // Prefer the full-quality original; older items only have the compressed copy.
+        let ext = 'jpg';
+        let data, opts = {};
+        if (i.original instanceof Blob) {
+          const m = /\.([a-z0-9]{2,5})$/i.exec(i.filename || '');
+          ext = m ? m[1].toLowerCase() : ((i.original.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg'));
+          data = i.original;
+        } else {
+          data = i.dataUrl.split(',')[1];
+          opts = { base64: true };
+        }
+
+        // Never let two screenshots overwrite each other: add (2), (3), ... if needed.
+        let name = `${baseName}.${ext}`;
+        for (let n = 2; usedNames.has(`${folderName}/${name}`.toLowerCase()); n++) {
+          name = `${baseName} (${n}).${ext}`;
+        }
+        usedNames.add(`${folderName}/${name}`.toLowerCase());
+        zip.folder(folderName).file(name, data, opts);
       }
       const blob = await zip.generateAsync({ type: 'blob' });
       const a = document.createElement('a');
@@ -740,8 +792,34 @@ ${folderPrompt}`;
       a.click();
     });
 
+    // --- Receive screenshots shared from other apps (Share -> SnapSort) ---
+    // The service worker saves shared files in a cache and reloads the page
+    // with ?shared=1; here we pick them up and sort them like normal imports.
+    async function takeSharedFiles() {
+      if (!new URLSearchParams(location.search).has('shared')) return;
+      history.replaceState(null, '', location.pathname);
+      if (!('caches' in window)) return;
+      const cache = await caches.open('snapsort-share');
+      const keys = await cache.keys();
+      const files = [];
+      for (const req of keys) {
+        const resp = await cache.match(req);
+        if (resp) {
+          const blob = await resp.blob();
+          const name = decodeURIComponent(resp.headers.get('X-Filename') || 'shared-screenshot.png');
+          files.push(new File([blob], name, { type: blob.type || 'image/png' }));
+        }
+        await cache.delete(req);
+      }
+      if (files.length) processFiles(files);
+      else showToast('Nothing was received from the share');
+    }
+
+    // Ask the browser not to clear stored screenshots when the phone is low on space.
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
     // Init
-    dbGetAll().then(data => { items = data; renderAll(); });
+    dbGetAll().then(data => { items = data; renderAll(); }).then(takeSharedFiles);
   </script>
 </body>
 </html>
